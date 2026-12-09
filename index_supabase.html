@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جسر كانساس — مهام جهاز الفرع</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px auto; max-width: 720px; padding: 0 16px; background: #0f1420; color: #e8ecf3; }
+  h1 { font-size: 20px; } h2 { font-size: 16px; margin-top: 28px; }
+  input, select, button { font-size: 15px; padding: 9px 12px; border-radius: 8px; border: 1px solid #334; background: #1a2233; color: #e8ecf3; margin: 4px 0; }
+  button { background: #b8860b; border: none; cursor: pointer; font-weight: 600; }
+  .card { background: #161e2e; border: 1px solid #2a3550; border-radius: 12px; padding: 14px; margin: 10px 0; }
+  .muted { color: #93a0b4; font-size: 13px; }
+  img { max-width: 100%; border-radius: 8px; margin-top: 8px; }
+  .st { font-weight: 700; } .done { color: #5fd35f; } .pending, .running { color: #e8b93e; } .error, .rejected { color: #e05f5f; }
+</style>
+</head>
+<body>
+<h1>جسر كانساس — مهام جهاز الفرع</h1>
+<p class="muted">مهام محددة ومتفق عليها مسبقًا. اختر مهمة، أرسلها، والنتيجة تظهر هنا خلال دقائق.</p>
+
+<div id="loginBox" class="card">
+  <div>تسجيل الدخول</div>
+  <input id="email" type="email" placeholder="الإيميل" autocomplete="username"><br>
+  <input id="password" type="password" placeholder="كلمة السر" autocomplete="current-password"><br>
+  <button id="loginBtn">دخول</button>
+  <div id="loginMsg" class="muted"></div>
+</div>
+
+<div id="appBox" style="display:none">
+  <div class="card">
+    <div>مهمة جديدة</div>
+    <select id="taskType">
+      <option value="cmd">أمر مفتوح (PowerShell)</option>
+      <option value="status">حالة الجهاز</option>
+      <option value="screenshot">لقطة شاشة الجهاز</option>
+      <option value="camera">صورة الكاميرات</option>
+    </select>
+    <input id="taskCommand" type="text" placeholder="نص الأمر — لأوامر PowerShell المفتوحة" style="width:100%">
+    <input id="sharedKey" type="password" placeholder="المفتاح السري للمهام">
+    <button id="sendBtn">إرسال المهمة</button>
+    <div id="sendMsg" class="muted"></div>
+  </div>
+  <h2>أحدث المهام</h2>
+  <div id="results"></div>
+  <button id="refreshBtn">تحديث</button>
+</div>
+
+<script type="module">
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+// Fill from Supabase dashboard: Project Settings > API.
+const SUPABASE_URL = "https://ekkjkkokvqagxiafpyjl.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVra2pra29rdnFhZ3hpYWZweWpsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3Njk3NjAsImV4cCI6MjExMjM0NTc2MH0.ZpiSzLrde_N-0nX7C9SYxv8wHd2oe1uD_SlU9NxdbYU";
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+
+sb.auth.onAuthStateChange((_e, session) => {
+  $("loginBox").style.display = session ? "none" : "block";
+  $("appBox").style.display = session ? "block" : "none";
+  if (session) loadResults();
+});
+
+$("loginBtn").onclick = async () => {
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+  if (error) $("loginMsg").textContent = "خطأ: " + error.message;
+};
+
+$("sendBtn").onclick = async () => {
+  const key = $("sharedKey").value.trim();
+  if (!key) { $("sendMsg").textContent = "اكتب المفتاح السري أولًا."; return; }
+  localStorage.setItem("bridgeKey", key);
+  const row = { type: $("taskType").value, key };
+  if (row.type === "cmd") row.command = $("taskCommand").value;
+  const { error } = await sb.from("bridge_tasks").insert(row);
+  $("sendMsg").textContent = error ? "خطأ: " + error.message : "اترسلت. النتيجة هتظهر تحت خلال دقائق.";
+  if (!error) loadResults();
+};
+
+async function loadResults() {
+  const { data, error } = await sb.from("bridge_tasks").select("*").order("created_at", { ascending: false }).limit(10);
+  if (error) { $("results").innerHTML = "<div class='muted'>خطأ: " + error.message + "</div>"; return; }
+  $("results").innerHTML = "";
+  for (const t of data) {
+    const when = new Date(t.created_at).toLocaleString("ar-EG");
+    let html = `<div class="card"><span class="st ${t.status}">${t.status}</span> — ${t.type} <span class="muted">${when}</span>`;
+    if (t.command) html += `<div class="muted">${t.command}</div>`;
+    if (t.note) html += `<div class="muted">${t.note}</div>`;
+    if (t.result_text) html += `<div>${t.result_text}</div>`;
+    if (t.result_image) html += `<img src="data:image/jpeg;base64,${t.result_image}">`;
+    html += "</div>";
+    $("results").innerHTML += html;
+  }
+}
+$("refreshBtn").onclick = loadResults;
+if (localStorage.getItem("bridgeKey")) $("sharedKey").value = localStorage.getItem("bridgeKey");
+</script>
+</body>
+</html>
